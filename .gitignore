@@ -28,3 +28,6 @@ Thumbs.db
 
 # Results / data
 truthfulqa_results_*.csv
+
+*.jsonl
+integrations/paperclip/*.js

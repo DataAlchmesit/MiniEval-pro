@@ -200,3 +200,22 @@ Initial release.
   guard (unlike `check()`). Neither reproduced an incorrect decision in
   testing, but both represent theoretical gaps worth tracking. See
   README.md for details.
+
+## 1.3.0 - 2026-12-15
+
+### Added
+- Secrets guard: a fact containing a credential (API keys, tokens, private keys,
+  connection strings, "password: ..." values, JSON keys like {"password": "..."})
+  is REJECTED. Credentials are redacted from the decision, so they are not
+  written to the audit log. `Policy.check_secrets` (default True).
+- The secrets check runs before the NLI model, so it still works if the model
+  cannot load.
+
+### Changed
+- Default policy version is now "1.1". Policy fingerprints change, so audit
+  entries written after upgrading will show a different fingerprint than
+  entries written under 1.2.x.
+
+### Known limits
+- Plain-word passwords ("the wifi password is blue") are not caught.
+- Card numbers and national IDs are not covered.  
