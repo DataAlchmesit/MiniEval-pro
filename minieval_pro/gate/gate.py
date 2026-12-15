@@ -349,25 +349,41 @@ class MemoryGate:
         content is redacted from the returned decision (fact, source,
         evidence_span, reason) so it is not written to the audit log.
         """
-        decision = self._check_core(source, fact)
         if not self.policy.check_secrets:
-            return decision
+            return self._check_core(source, fact)
 
+        # The credential check is plain regex: no model, no download. It runs
+        # FIRST so it still runs when the scorer is unavailable (offline,
+        # model mirror down), and so no model call is spent on a fact we are
+        # about to refuse anyway.
         in_fact = check_secrets(fact)
-        in_source = check_secrets(source)
-        if not (in_fact.has_secret or in_source.has_secret):
+        if in_fact.has_secret:
+            return GateDecision(
+                verdict=REJECT,
+                fact=redact(fact),
+                source=redact(source),
+                faithfulness=0.0,
+                label="not_scored",
+                reason=f"Not stored: {in_fact.explanation}",
+                policy_name=self.policy.name,
+                policy_version=self.policy.version,
+                policy_fingerprint=self.policy.fingerprint(),
+                timestamp=self._now(),
+            )
+
+        decision = self._check_core(source, fact)
+        if not check_secrets(source).has_secret:
             return decision
 
-        changes = dict(
+        # Clean fact, but the source holds a secret: store the fact, and keep
+        # the secret out of the decision (and so out of the audit log).
+        return replace(
+            decision,
             fact=redact(decision.fact),
             source=redact(decision.source),
             evidence_span=redact(decision.evidence_span) if decision.evidence_span else None,
             reason=redact(decision.reason),
         )
-        if in_fact.has_secret:
-            changes["verdict"] = REJECT
-            changes["reason"] = f"Not stored: {in_fact.explanation}"
-        return replace(decision, **changes)
 
     def _check_core(self, source: str, fact: str) -> GateDecision:
         """
@@ -498,29 +514,49 @@ class MemoryGate:
         anything (BLOCK), and credential-like content is redacted from the
         returned decision so it is not copied into the audit log.
         """
+        if not self.policy.check_secrets:
+            return self._adjudicate_core(
+                existing_fact, existing_source, incoming_fact, incoming_source,
+                existing_timestamp,
+            )
+
+        # Same ordering as check(): regex first, before any model call.
+        incoming_secret = check_secrets(incoming_fact)
+        if incoming_secret.has_secret:
+            return AdjudicationDecision(
+                verdict=BLOCK_OVERWRITE,
+                existing_fact=redact(existing_fact),
+                existing_faithfulness=0.0,
+                existing_label="not_scored",
+                incoming_fact=redact(incoming_fact),
+                incoming_faithfulness=0.0,
+                incoming_label="not_scored",
+                reason=f"Not stored: {incoming_secret.explanation}",
+                policy_name=self.policy.name,
+                policy_version=self.policy.version,
+                policy_fingerprint=self.policy.fingerprint(),
+                timestamp=self._now(),
+                existing_timestamp=existing_timestamp,
+                existing_source=redact(existing_source) if existing_source else None,
+                incoming_source=redact(incoming_source) if incoming_source else None,
+            )
+
         decision = self._adjudicate_core(
             existing_fact, existing_source, incoming_fact, incoming_source,
             existing_timestamp,
         )
-        if not self.policy.check_secrets:
+        texts = [existing_fact, existing_source, incoming_source]
+        if not any(check_secrets(t).has_secret for t in texts):
             return decision
 
-        texts = [existing_fact, existing_source, incoming_fact, incoming_source]
-        incoming_secret = check_secrets(incoming_fact)
-        if not (incoming_secret.has_secret or any(check_secrets(t).has_secret for t in texts)):
-            return decision
-
-        changes = dict(
+        return replace(
+            decision,
             existing_fact=redact(decision.existing_fact),
             incoming_fact=redact(decision.incoming_fact),
             existing_source=redact(decision.existing_source) if decision.existing_source else None,
             incoming_source=redact(decision.incoming_source) if decision.incoming_source else None,
             reason=redact(decision.reason),
         )
-        if incoming_secret.has_secret:
-            changes["verdict"] = BLOCK_OVERWRITE
-            changes["reason"] = f"Not stored: {incoming_secret.explanation}"
-        return replace(decision, **changes)
 
     def _adjudicate_core(
         self,

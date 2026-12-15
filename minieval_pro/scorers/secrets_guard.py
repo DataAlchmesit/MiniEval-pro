@@ -54,11 +54,16 @@ _TOKEN_PATTERNS: list[tuple[str, re.Pattern]] = [
     ("connection_string", re.compile(r"\b[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@[^\s/]+")),
 ]
 
+# Token formats are matched case-insensitively: "akia...", "GHP_...", "SK-..."
+# are pasted just as often as the canonical casing.
+_TOKEN_PATTERNS = [(k, re.compile(p.pattern, p.flags | re.IGNORECASE)) for k, p in _TOKEN_PATTERNS]
+
 # "<label> is/was/=/: <value>" — the value group is checked separately.
 _LABELLED_VALUE = re.compile(
     r"\b(?P<label>(?:[a-z]+[ _-])?(?:password|passwd|pwd|passcode|pin|secret(?:[ _-]key)?|"
+    r"passphrase|private[ _-]?key|encryption[ _-]?key|"
     r"api[ _-]?key|access[ _-]?key|secret[ _-]?access[ _-]?key|auth[ _-]?token|token|credentials?))"
-    r"(?:\s*'s)?\s*(?:is|was|are|=|:)\s*(?P<value>\"[^\"]+\"|'[^']+'|\S+)",
+    r"[\"']?(?:\s*'s)?\s*(?:is|was|are|=|:)\s*(?P<value>\"[^\"]+\"|'[^']+'|\S+)",
     re.IGNORECASE,
 )
 

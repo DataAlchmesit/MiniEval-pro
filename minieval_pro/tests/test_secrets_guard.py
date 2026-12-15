@@ -89,3 +89,41 @@ def test_result_lists_kinds():
     r = check_secrets("key AKIAIOSFODNN7EXAMPLE and password: Tr0ub4dor&3")
     assert r.has_secret
     assert "aws_access_key" in r.kinds
+
+
+# --- Added after chenhz01's review of the feat/secrets-guard branch ---------
+# JSON-shaped facts (the usual shape of a mem0 fact), more labels, and
+# lower-case token prefixes.
+MUST_FLAG_REVIEW = [
+    '{"password": "hunter2"}',
+    '"password": "hunter2"',
+    '{"db_password": "Tr0ub4dor&3"}',
+    "passphrase is hunter2-prod",
+    "private key is abcdef123456",
+    "the encryption key is 9f8e7d6c5b4a",
+    "akiaiosfodnn7exampl3",
+    "ghp_abcdefghijklmnopqrstuvwxyz0123456789".upper(),
+    "SK-abc123def456ghi789jkl012mno345",
+]
+
+# Still NOT flagged on purpose: a plain word cannot be told from a normal word.
+KNOWN_MISSES = [
+    "password is hunter",
+    "password is correcthorsebatterystaple",
+]
+
+
+@pytest.mark.parametrize("text", MUST_FLAG_REVIEW)
+def test_flags_review_cases(text):
+    assert check_secrets(text).has_secret, f"missed secret in: {text!r}"
+
+
+@pytest.mark.parametrize("text", KNOWN_MISSES)
+def test_known_misses_are_documented(text):
+    # If one of these starts being flagged, move it to MUST_FLAG_REVIEW.
+    assert not check_secrets(text).has_secret
+
+
+def test_json_key_is_redacted():
+    out = redact('{"password": "hunter2"}')
+    assert "hunter2" not in out
