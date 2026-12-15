@@ -204,6 +204,7 @@ policy = Policy(
     store_threshold=0.7,      # higher bar to store
     min_relatedness=0.60,     # relatedness floor for contradictions
     check_attribution=True,   # third-party attribution guard
+    check_secrets=True,       # reject and redact credential-like facts (default)
 )
  
 gate = MemoryGate(policy=policy)
@@ -212,19 +213,21 @@ gate = MemoryGate(policy=policy)
 
 ## How it works
 
-Three local models, and two guards around them.
+Three local models ship with the library; MemoryGate uses two of them. Three guards sit around the gate.
  
 | Component | Model | Role |
 |---|---|---|
 | Faithfulness | DeBERTa-v3-small (NLI) | Is the fact supported by, or contradicted by, its source? |
 | Relevance | all-MiniLM-L6-v2 | Semantic similarity, used by the relatedness guard |
-| Toxicity | toxic-bert | Output safety |
+| Toxicity | "Standalone scorer for the Evaluator API. Not used by MemoryGate." |
  
 The guards exist because the NLI model answers questions it was not designed for:
  
 **Attribution guard.** The model has no notion of whose fact this is. Given "my brother is a lawyer" and "the user is a lawyer" it returns 0.99 entailment, the professions match, so it entails. A pre-check detects third-party attribution (possessive constructions, reported speech, third-person subjects) and downgrades to REVIEW rather than storing a misattribution. This is a heuristic over surface patterns, not a coreference resolver, and it will miss unusual phrasing.
  
 **Relatedness guard.** NLI models have three labels and none of them means "these texts are unrelated." Given an unrelated pair the model is forced to choose, and often chooses contradiction : "I had a salad for lunch" versus "the user is a doctor" returns contradiction at 0.985. When similarity falls below the policy floor, the contradiction signal is treated as unreliable and the fact is flagged rather than discarded.
+
+**Secrets guard.** Faithful is not the same as safe to remember. A pasted password is "supported" by the message that contains it, so an NLI check alone would store it. Before any model runs, a regex check looks for credential-shaped content: known token formats (AWS, GitHub, Slack, Stripe, Google, OpenAI- and Anthropic-style keys, JWTs, private keys, connection strings) and labelled values such as password: ... or {"api_key": "..."}. A fact containing one is REJECTED, and secrets are redacted from the decision so they don't end up in the audit log. It runs even if the model can't load. Limits: it misses plain-word passwords ("the wifi password is blue") and doesn't cover card numbers or national IDs. A miss is not a guarantee of safety.
  
 **Both guards check the sentence most relevant to the specific fact, not the whole source.** A source with multiple sentences (a real conversation, not a single statement) can otherwise let a third-party mention anywhere in it wrongly flag unrelated facts, or let a genuine contradiction look "unrelated" against the whole multi-topic text. That narrowed sentence is also what shows up as `evidence_span` on the returned decision. Faithfulness scoring itself still uses the full source, since broader context can legitimately matter for entailment & only the guards are narrowed.
  
@@ -258,9 +261,9 @@ A separate, larger regression corpus (sibling/family possession, reported speech
 ---
 ## External validation
  
-A regression corpus (13 cases) was contributed upstream to [Mem0](https://github.com/mem0ai/mem0) at a maintainer's request, after a technical exchange about where a pre-write verification hook should live in their pipeline. Building it against Mem0's real extraction output not synthetic examples surfaced two genuine false positives in this guard, both fixed and documented in the corpus notes.
- 
-Separately: an attempt to reproduce third-party misattribution against Mem0's real `add()` pipeline (local Ollama models) did **not** succeed in three attempts. What was found instead was extraction non-determinism, the same input produced a different number of facts across runs. Reported as a negative result, not reframed as a win testing against a real external system found real things, just not the specific thing being tested for.
+A regression corpus (13 attribution cases plus a temporal-shift case) was written for the Mem0 verification-hook RFC (#7283), after a technical exchange about where a pre-write check should live in their pipeline. The PR (#7515) was closed without merging. Building it against Mem0's real extraction output surfaced two genuine false positives in the attribution guard, both fixed and documented in the corpus notes.
+
+A reviewer on that RFC independently reproduced the secrets guard against a real NLI model and ran mutation testing on its test suite. Their review found the bypass cases and the check-order issue fixed in 1.3.0.
 
 ---
 
@@ -301,8 +304,7 @@ minieval_pro/
 ├── scorers/       faithfulness, relevance, toxicity, attribution
 ├── gate/          MemoryGate, Policy, adjudication
 ├── persistence/   hash-chained audit log, reports, export
-├── hooks/         pluggable verification hook (tri-state contract)
-├── adapters/      memory-engine integrations (Mem0, driven by real usage)
+├── hooks/         pluggable verification hook (tri-state control)
 ├── tests/         labelled test sets, benchmarks, regression corpora
 └── evaluator.py   general-purpose scoring API
  
@@ -341,6 +343,7 @@ Persistence is opt-in `Evaluator(save=True)` to write results to SQLite. Scoring
 - More memory-engine adapters, driven by what real users run - not built speculatively.
 - Policy diffing - show what changed between two policy versions.
 - Entity-relationship awareness beyond surface patterns (e.g. "the guy who lives next door" - attribution without a named relation word).
+- Superseded facts. Label how a new fact relates to what's stored (replaces, refines, coexists, unresolved), instead of judging each fact only on its own source.
 
 
 ---
